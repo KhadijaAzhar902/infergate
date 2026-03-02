@@ -1,0 +1,46 @@
+[project]
+name = "infergate"
+version = "0.1.0"
+description = "Multi-LLM gateway: OpenAI-compatible routing, failover, caching, rate limits and observability"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.27",
+  "httpx>=0.27",
+  "pydantic>=2.6",
+  "pydantic-settings>=2.2",
+  "sqlalchemy>=2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.4", "bandit>=1.7", "pip-audit>=2.7"]
+e2e = ["playwright>=1.45"]
+postgres = ["psycopg[binary]>=3.1"]
+
+[project.scripts]
+infergate = "infergate.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["infergate*"]
+
+[tool.setuptools.package-data]
+infergate = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "slow: load and performance checks",
+  "e2e: real-browser dashboard tests (need the e2e extra and Chromium)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]

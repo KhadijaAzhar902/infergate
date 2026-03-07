@@ -220,7 +220,10 @@ class Router:
     @staticmethod
     def _summary(route: Route, out: Outcome) -> str:
         detail = "; ".join(out.errors[-3:]) or "no provider was available"
-        return f"all providers failed for '{route.cfg.alias}' after {out.attempts} attempt(s): {detail}"
+        return (
+            f"all providers failed for '{route.cfg.alias}' "
+            f"after {out.attempts} attempt(s): {detail}"
+        )
 
     def snapshot(self) -> list[dict[str, Any]]:
         """Provider health for the dashboard."""

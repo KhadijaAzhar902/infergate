@@ -42,7 +42,7 @@ class Metrics:
             self.hist[model][idx] += 1
             self.hist_sum[model] += latency_ms
 
-    def render(self, extra_gauges: dict[str, float] | None = None) -> str:
+    def render(self, gauges: list[tuple[str, dict[str, str], float]] | None = None) -> str:
         def line(name: str, labels: dict[str, str], value: float | int | str) -> str:
             lab = ",".join(f'{k}="{_esc(v)}"' for k, v in labels.items())
             return f"{name}{{{lab}}} {value}" if lab else f"{name} {value}"
@@ -84,7 +84,7 @@ class Metrics:
                     )
                 )
                 out.append(line("infergate_request_duration_ms_count", {"model": m}, cum))
-        for name, v in (extra_gauges or {}).items():
+        for name in sorted({g[0] for g in gauges or []}):
             out.append(f"# TYPE {name} gauge")
-            out.append(f"{name} {v}")
+            out.extend(line(n, lab, v) for n, lab, v in gauges or [] if n == name)
         return "\n".join(out) + "\n"

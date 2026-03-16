@@ -29,6 +29,7 @@ infergate = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
 markers = [
   "slow: load and performance checks",
   "e2e: real-browser dashboard tests (need the e2e extra and Chromium)",

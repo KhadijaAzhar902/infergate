@@ -119,7 +119,7 @@ def test_prometheus_rendering():
     m = Metrics()
     m.observe('sm"art', "a", 200, 120, 10, 20, 0.5, False)
     m.observe("smart", "a", 502, 9000, 0, 0, 0, False)
-    text = m.render({"infergate_up": 1})
+    text = m.render([("infergate_up", {"provider": "a"}, 1)])
     assert 'infergate_requests_total{model="sm\\"art"' in text
     assert 'infergate_request_duration_ms_bucket{model="smart",le="+Inf"} 1' in text
-    assert "infergate_up 1" in text
+    assert 'infergate_up{provider="a"} 1' in text

@@ -1,0 +1,90 @@
+# InferGate example configuration. Validate with:  infergate validate infergate.example.toml
+# Secrets are never stored here: each provider names an environment variable holding its key.
+
+[gateway]
+require_auth = true          # clients must send "Authorization: Bearer ig_..."
+max_attempts = 3             # targets tried per request (retry + failover)
+retry_backoff_ms = 100
+request_timeout_s = 60
+cache_ttl_seconds = 300      # caches only deterministic (temperature = 0, non-stream) requests
+breaker_failures = 5         # consecutive failures before a provider's circuit opens
+breaker_recovery_s = 30
+default_rpm = 60
+store_prompt_preview = false # keep false unless you need prompts in the request log
+
+[guardrails]
+redact_pii = true
+block_injection = false      # true = reject suspected prompt injections instead of flagging
+blocked_terms = []
+max_prompt_chars = 100000
+
+# ---- providers -------------------------------------------------------------
+# "mock" providers need no network or keys: ideal for trying the gateway locally.
+[[providers]]
+name = "mock-fast"
+type = "mock"
+latency_ms = 40
+
+[[providers]]
+name = "mock-slow"
+type = "mock"
+latency_ms = 220
+
+[[providers]]
+name = "mock-budget"
+type = "mock"
+latency_ms = 120
+
+# Real providers (uncomment and export the named variable):
+# [[providers]]
+# name = "openai"
+# type = "openai"
+# base_url = "https://api.openai.com/v1"
+# api_key_env = "OPENAI_API_KEY"
+#
+# [[providers]]
+# name = "anthropic"
+# type = "anthropic"
+# api_key_env = "ANTHROPIC_API_KEY"
+#
+# [[providers]]                      # any OpenAI-compatible server: Ollama, vLLM, LM Studio...
+# name = "local"
+# type = "openai"
+# base_url = "http://localhost:11434/v1"
+
+# ---- model routes ----------------------------------------------------------
+# Clients ask for an alias; the gateway picks the upstream model per strategy.
+# Prices are USD per million tokens and drive cost tracking and budgets.
+
+[[models]]
+alias = "smart"
+strategy = "priority"        # try in order, fail over on error
+description = "Best quality; falls back to cheaper tiers"
+targets = [
+  { provider = "mock-fast", model = "frontier-large", input_per_mtok = 5.0, output_per_mtok = 15.0 },
+  { provider = "mock-slow", model = "frontier-mid", input_per_mtok = 3.0, output_per_mtok = 9.0 },
+]
+
+[[models]]
+alias = "fast"
+strategy = "least_latency"   # prefer whichever provider is currently quickest
+targets = [
+  { provider = "mock-fast", model = "small", input_per_mtok = 0.5, output_per_mtok = 1.5 },
+  { provider = "mock-slow", model = "small", input_per_mtok = 0.4, output_per_mtok = 1.2 },
+]
+
+[[models]]
+alias = "cheap"
+strategy = "lowest_cost"
+targets = [
+  { provider = "mock-budget", model = "tiny", input_per_mtok = 0.1, output_per_mtok = 0.3 },
+  { provider = "mock-slow", model = "small", input_per_mtok = 0.4, output_per_mtok = 1.2 },
+]
+
+[[models]]
+alias = "balanced"
+strategy = "weighted"        # split traffic 70/30
+targets = [
+  { provider = "mock-fast", model = "mid", weight = 7, input_per_mtok = 1.0, output_per_mtok = 3.0 },
+  { provider = "mock-budget", model = "mid", weight = 3, input_per_mtok = 0.8, output_per_mtok = 2.4 },
+]

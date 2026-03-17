@@ -93,3 +93,9 @@ def gw(tmp_path):
 @pytest.fixture
 def make_gateway(tmp_path):
     return lambda **kw: Gateway(tmp_path, **kw)
+
+
+def pytest_collection_modifyitems(items):
+    # Playwright's sync API leaves an event loop running in the main thread, which breaks the
+    # anyio-based async tests that follow. Run the browser tests last.
+    items.sort(key=lambda item: "e2e" in item.keywords)

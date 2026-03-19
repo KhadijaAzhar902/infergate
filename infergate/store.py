@@ -1,14 +1,17 @@
 """Request-log persistence and analytics queries."""
 
 import math
+import queue
+import sys
+import threading
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import insert, select
 from sqlalchemy.orm import sessionmaker
 
-from infergate.db import RequestLog
+from infergate.db import RequestLog, utcnow
 
 MAX_ROWS = 100_000
 
@@ -25,13 +28,71 @@ def _aware(ts: datetime) -> datetime:
 
 
 class LogStore:
-    def __init__(self, sessions: sessionmaker):
+    """Request logs are written by one background thread in batches, so the request path never
+    waits on (or fails because of) the database. Reads call ``flush()`` first."""
+
+    BATCH = 200
+
+    def __init__(self, sessions: sessionmaker, max_queue: int = 50_000):
         self.sessions = sessions
+        self._q: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=max_queue)
+        self.dropped = 0
+        self.write_errors = 0
+        self._thread = threading.Thread(target=self._writer, name="log-writer", daemon=True)
+        self._thread.start()
+
+    _DEFAULTS: dict[str, Any] = {
+        "key_id": None, "provider": "", "upstream_model": "", "error": None, "ttft_ms": None,
+        "latency_ms": 0.0, "prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0,
+        "attempts": 0, "cached": False, "stream": False, "flags": [], "preview": None,
+    }  # fmt: skip
 
     def record(self, **fields: Any) -> None:
-        with self.sessions() as db:
-            db.add(RequestLog(**fields))
-            db.commit()
+        # Every row carries the same keys so a batch can use a single executemany insert.
+        row = {**self._DEFAULTS, "ts": utcnow(), **fields}
+        try:
+            self._q.put_nowait(row)
+        except queue.Full:  # shed load instead of blocking user traffic
+            self.dropped += 1
+
+    def _writer(self) -> None:
+        stop = False
+        while not stop:
+            gets, batch = 1, []
+            item = self._q.get()
+            if item is None:
+                stop = True
+            else:
+                batch.append(item)
+            while not stop and len(batch) < self.BATCH:
+                try:
+                    nxt = self._q.get_nowait()
+                except queue.Empty:
+                    break
+                gets += 1
+                if nxt is None:
+                    stop = True
+                else:
+                    batch.append(nxt)
+            if batch:
+                try:
+                    with self.sessions() as db:
+                        db.execute(insert(RequestLog), batch)  # one executemany per batch
+                        db.commit()
+                except Exception as exc:  # never let logging kill the writer
+                    self.write_errors += len(batch)
+                    print(
+                        f"infergate: failed to write {len(batch)} log rows: {exc}", file=sys.stderr
+                    )
+            for _ in range(gets):  # one task_done per get, so flush() can join the queue
+                self._q.task_done()
+
+    def flush(self) -> None:
+        self._q.join()
+
+    def close(self) -> None:
+        self._q.put(None)
+        self._thread.join(timeout=10)
 
     def recent(
         self,
@@ -41,6 +102,7 @@ class LogStore:
         status: str | None = None,
         key_id: int | None = None,
     ) -> list[dict[str, Any]]:
+        self.flush()
         q = select(RequestLog).order_by(RequestLog.id.desc()).limit(min(max(limit, 1), 500))
         if model:
             q = q.where(RequestLog.model == model)
@@ -79,6 +141,7 @@ class LogStore:
         ]
 
     def stats(self, window_minutes: int = 60, buckets: int = 30) -> dict[str, Any]:
+        self.flush()
         window_minutes = min(max(window_minutes, 1), 60 * 24 * 30)
         now = datetime.now(UTC)
         start = now - timedelta(minutes=window_minutes)

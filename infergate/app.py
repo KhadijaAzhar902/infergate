@@ -95,6 +95,7 @@ def create_app(
         yield
         for p in provs.values():
             await p.aclose()
+        store.close()  # flush queued request logs
 
     app = FastAPI(
         title="InferGate",
@@ -213,6 +214,7 @@ def create_app(
             fields["cost_usd"],
             fields["cached"],
         )
+        keys.add_spend(info.id, fields["cost_usd"])
         store.record(**fields)
 
     def headers_for(
@@ -261,9 +263,7 @@ def create_app(
                     completion_tokens=hit["usage"]["completion_tokens"],
                 )
                 out.latency_ms = (time.perf_counter() - t0) * 1000
-                await run_in_threadpool(
-                    log_request, info, req, 200, out, cached=True, flags=flags, preview=preview
-                )
+                log_request(info, req, 200, out, cached=True, flags=flags, preview=preview)
                 return JSONResponse(hit, headers=headers_for(out, request_id, info, "hit"))
             if req.stream:
                 return await stream_response(req_up, req, info, out, request_id, flags, preview, t0)
@@ -272,12 +272,11 @@ def create_app(
             out.response["model"] = req.model  # clients see the alias they asked for
             if ckey:
                 cache.put(ckey, out.response)
-            await run_in_threadpool(log_request, info, req, 200, out, flags=flags, preview=preview)
+            log_request(info, req, 200, out, flags=flags, preview=preview)
             return JSONResponse(out.response, headers=headers_for(out, request_id, info, "miss"))
         except GatewayError as exc:
             out.latency_ms = out.latency_ms or (time.perf_counter() - t0) * 1000
-            await run_in_threadpool(
-                log_request,
+            log_request(
                 info,
                 req,
                 exc.status,
@@ -305,8 +304,7 @@ def create_app(
             first = None
         except GatewayError as exc:
             out.latency_ms = (time.perf_counter() - t0) * 1000
-            await run_in_threadpool(
-                log_request,
+            log_request(
                 info,
                 req,
                 exc.status,
@@ -333,9 +331,7 @@ def create_app(
                 yield f"data: {json.dumps(payload)}\n\n".encode()
             finally:
                 out.latency_ms = (time.perf_counter() - t0) * 1000
-                await run_in_threadpool(
-                    log_request, info, req, status, out, error=error, flags=flags, preview=preview
-                )
+                log_request(info, req, status, out, error=error, flags=flags, preview=preview)
 
         h = headers_for(out, request_id, info, "bypass")
         h["cache-control"] = "no-store"

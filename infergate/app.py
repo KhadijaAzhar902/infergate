@@ -25,6 +25,7 @@ from infergate.errors import (
     AuthError,
     Forbidden,
     GatewayError,
+    ProviderError,
     RateLimited,
 )
 from infergate.guardrails import Guardrails
@@ -188,7 +189,7 @@ def create_app(
     def log_request(info: KeyInfo, req: ChatRequest, status: int, out: Outcome, **extra: Any):
         fields = dict(
             key_id=info.id,
-            model=req.model[:120],
+            model=req.model if req.model in router.routes else "(unknown)",  # bounded label set
             provider=out.provider,
             upstream_model=out.upstream_model,
             status=status,
@@ -281,7 +282,7 @@ def create_app(
                 req,
                 exc.status,
                 out,
-                error=exc.message,
+                error=exc.detail or exc.message,
                 flags=flags,
                 preview=preview,
             )
@@ -309,7 +310,7 @@ def create_app(
                 req,
                 exc.status,
                 out,
-                error=exc.message,
+                error=exc.detail or exc.message,
                 flags=flags,
                 preview=preview,
             )
@@ -326,8 +327,13 @@ def create_app(
                     yield f"data: {json.dumps(c)}\n\n".encode()
                 yield b"data: [DONE]\n\n"
             except GatewayError as exc:  # mid-stream failure: tell the client in-band
-                status, error = 502, exc.message
-                payload = error_body(exc.message, exc.code, "upstream_error")
+                status, error = 502, exc.detail or exc.message
+                shown = (
+                    "the upstream provider failed mid-stream"
+                    if isinstance(exc, ProviderError)
+                    else exc.message
+                )
+                payload = error_body(shown, exc.code, "upstream_error")
                 yield f"data: {json.dumps(payload)}\n\n".encode()
             finally:
                 out.latency_ms = (time.perf_counter() - t0) * 1000

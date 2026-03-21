@@ -165,7 +165,7 @@ class Router:
             out.latency_ms, out.usage, out.response = ms, usage, data
             out.cost_usd = cost_usd(target.cfg, usage)
             return out
-        raise AllProvidersFailed(self._summary(route, out))
+        raise self._failure(route, out)
 
     async def stream(self, req: ChatRequest, out: Outcome) -> AsyncIterator[dict[str, Any]]:
         """Yield chunks. Failover is only possible before the first chunk reaches the client."""
@@ -210,7 +210,7 @@ class Router:
             out.latency_ms, out.usage = ms, usage
             out.cost_usd = cost_usd(target.cfg, usage)
             return
-        raise AllProvidersFailed(self._summary(route, out))
+        raise self._failure(route, out)
 
     def _fail(self, target: Target, out: Outcome, message: str) -> None:
         target.breaker.record_failure()
@@ -218,12 +218,14 @@ class Router:
         out.errors.append(f"{target.provider.name}: {message}")
 
     @staticmethod
-    def _summary(route: Route, out: Outcome) -> str:
+    def _failure(route: Route, out: Outcome) -> AllProvidersFailed:
+        """Client message names no upstream output; the detail goes to logs only."""
         detail = "; ".join(out.errors[-3:]) or "no provider was available"
-        return (
-            f"all providers failed for '{route.cfg.alias}' "
-            f"after {out.attempts} attempt(s): {detail}"
-        )
+        if not out.attempts:
+            msg = f"all providers for '{route.cfg.alias}' are unavailable (circuit open)"
+        else:
+            msg = f"all providers failed for '{route.cfg.alias}' after {out.attempts} attempt(s)"
+        return AllProvidersFailed(msg, detail)
 
     def snapshot(self) -> list[dict[str, Any]]:
         """Provider health for the dashboard."""

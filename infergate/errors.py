@@ -5,9 +5,10 @@ class GatewayError(Exception):
     status = 500
     code = "gateway_error"
 
-    def __init__(self, message: str):
+    def __init__(self, message: str, detail: str | None = None):
         super().__init__(message)
-        self.message = message
+        self.message = message  # safe to show to API clients
+        self.detail = detail  # may quote upstream output: logs and admin views only
 
 
 class ProviderError(GatewayError):

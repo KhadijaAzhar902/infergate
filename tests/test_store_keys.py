@@ -1,3 +1,4 @@
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -66,18 +67,62 @@ def log(store, **kw):
     store.record(**{**base, **kw})
 
 
-def test_budget_enforced_from_logged_spend(sessions):
+def test_budget_enforced_from_tracked_spend(sessions):
     ks, store = KeyService(sessions), LogStore(sessions)
     row, secret = ks.create("b", monthly_budget_usd=0.05)
     info = ks.authenticate(secret)
     ks.check_budget(info)
     for _ in range(5):
+        ks.add_spend(row.id, 0.01)
         log(store, key_id=row.id)
     with pytest.raises(BudgetExceeded):
         ks.check_budget(info)
-    log(store, key_id=row.id, ts=datetime.now(UTC) - timedelta(days=62), cost_usd=100)
-    assert ks.spend_this_month(row.id) == pytest.approx(0.05)  # old spend ignored
     assert ks.list()[0]["spent_this_month_usd"] == pytest.approx(0.05)
+
+
+def test_spend_is_seeded_from_the_log_after_restart_and_ignores_old_months(sessions):
+    ks, store = KeyService(sessions), LogStore(sessions)
+    row, _ = ks.create("b", monthly_budget_usd=1)
+    log(store, key_id=row.id, cost_usd=0.25)
+    log(store, key_id=row.id, ts=datetime.now(UTC) - timedelta(days=62), cost_usd=100)
+    store.flush()
+    assert KeyService(sessions).spend_this_month(row.id) == pytest.approx(0.25)
+
+
+def test_revocation_beats_the_auth_cache(sessions):
+    ks = KeyService(sessions)
+    row, secret = ks.create("c")
+    assert ks.authenticate(secret).name == "c" and ks.authenticate(secret).name == "c"  # cached
+    ks.revoke(row.id)
+    with pytest.raises(AuthError):
+        ks.authenticate(secret)
+
+
+def test_log_writer_batches_flushes_and_survives_failures(sessions, capsys):
+    store = LogStore(sessions)
+    for i in range(450):
+        log(store, latency_ms=float(i))
+    store.flush()
+    assert len(store.recent(limit=500)) == 450 and store.dropped == 0
+    store.record(model=None)  # violates NOT NULL: the batch fails, the writer must survive
+    store.flush()
+    assert store.write_errors == 1 and "failed to write" in capsys.readouterr().err
+    log(store)
+    store.flush()
+    assert len(store.recent(limit=500)) == 451
+    store.close()
+
+
+def test_full_queue_sheds_load_instead_of_blocking(sessions):
+    store = LogStore(sessions, max_queue=1)
+    gate = threading.Event()
+    orig = store.sessions
+    store.sessions = lambda: (gate.wait(5), orig())[1]  # stall the writer
+    for _ in range(50):
+        log(store)
+    assert store.dropped > 0
+    gate.set()
+    store.flush()
 
 
 def test_stats_aggregation(sessions):

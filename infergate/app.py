@@ -269,7 +269,8 @@ def create_app(
             if req.stream:
                 return await stream_response(req_up, req, info, out, request_id, flags, preview, t0)
             out = await router.complete(req_up)
-            assert out.response is not None
+            if out.response is None:  # defensive: router contract guarantees a response
+                raise ProviderError("provider returned no response")
             out.response["model"] = req.model  # clients see the alias they asked for
             if ckey:
                 cache.put(ckey, out.response)

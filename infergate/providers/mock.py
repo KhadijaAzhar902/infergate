@@ -23,7 +23,7 @@ class MockProvider(Provider):
         super().__init__(name)
         self.latency_ms = latency_ms
         self.failure_rate = failure_rate
-        self._rng = random.Random(seed)  # noqa: S311 - not security sensitive
+        self._rng = random.Random(seed)  # nosec B311  (simulation only)
 
     def set_chaos(self, latency_ms: float | None = None, failure_rate: float | None = None) -> None:
         if latency_ms is not None:

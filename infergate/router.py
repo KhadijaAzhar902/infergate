@@ -75,7 +75,7 @@ class Router:
     ):
         self.cfg = cfg
         self.providers = providers
-        self.rng = rng or random.Random()  # nosec B311  (load balancing only)
+        self.rng = rng or random.Random()  # nosec B311
         self._sleep = sleep
         g = cfg.gateway
         self.stats: dict[str, HealthStats] = {p: HealthStats() for p in providers}

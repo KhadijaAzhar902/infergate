@@ -1,0 +1,45 @@
+# Default: gateway + console on SQLite with the example (mock-provider) config.
+#   INFERGATE_ADMIN_KEY=change-me docker compose up --build
+# Real providers: mount your own config and pass keys as environment variables:
+#   INFERGATE_CONFIG=/config/infergate.toml (see the volume below)
+# PostgreSQL variant:
+#   docker compose --profile postgres up --build
+services:
+  infergate:
+    build: .
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      INFERGATE_ADMIN_KEY: ${INFERGATE_ADMIN_KEY:?set INFERGATE_ADMIN_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - infergate-data:/data
+      # - ./infergate.toml:/config/infergate.toml:ro
+    restart: unless-stopped
+
+  infergate-pg:
+    profiles: ["postgres"]
+    build: .
+    ports: ["127.0.0.1:8081:8080"]
+    environment:
+      INFERGATE_ADMIN_KEY: ${INFERGATE_ADMIN_KEY:?set INFERGATE_ADMIN_KEY}
+      INFERGATE_DATABASE_URL: postgresql+psycopg://infergate:${POSTGRES_PASSWORD:-infergate}@db:5432/infergate
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    profiles: ["postgres"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: infergate
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-infergate}
+      POSTGRES_DB: infergate
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U infergate"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  infergate-data:
+  pgdata:
